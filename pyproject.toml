@@ -10,7 +10,8 @@ authors = [{ name = "Shawn Knight" }]
 license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+# server.py parses every request with nodus_protocol.decode (#5).
+dependencies = ["nodus-protocol>=0.1.0"]
 
 [project.optional-dependencies]
 websockets = ["websockets>=14.0,<17"]

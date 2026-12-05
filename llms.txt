@@ -4,7 +4,7 @@
 > Part of the [Masterplan Infinite Weave](https://www.the-master-plan.com/) ecosystem.
 > Created by Shawn Knight.
 
-**Notes:** Requires nodus-protocol installed before tests run. websockets is optional.
+**Notes:** Requires nodus-protocol (a declared dependency). websockets is optional.
 
 ## Status
 

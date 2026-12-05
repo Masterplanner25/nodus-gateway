@@ -7,6 +7,16 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **#5: nodus-protocol was required at runtime but not declared.** The server
+  imported `nodus_protocol.decode` inside the request parser's `try`, so on a
+  plain `pip install nodus-gateway` every request was answered
+  `{"ok": false, "error": "Parse error: No module named 'nodus_protocol'"}`,
+  blaming the client, and the server logged nothing. `nodus-protocol>=0.1.0`
+  is now a dependency, and it is imported when `nodus_gateway` is, so a
+  missing install fails there instead of per request.
+
 ---
 
 ## [0.1.1] — 2026-07-12
