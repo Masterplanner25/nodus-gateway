@@ -8,12 +8,13 @@
 
 ## Status
 
-v0.1.2 — published on PyPI. All GitHub repos aligned at github.com/Masterplanner25.
+v0.1.2 — published on PyPI (https://pypi.org/project/nodus-gateway/). All GitHub repos aligned at github.com/Masterplanner25.
 
 ## Install
 
 ```
-pip install nodus-gateway  # once published
+pip install nodus-gateway
+pip install "nodus-gateway[websockets]"  # with the WebSocket transport
 pip install -e . --no-deps  # dev install
 ```
 

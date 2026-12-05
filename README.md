@@ -29,30 +29,76 @@ pip install "nodus-gateway[websockets]"
 |---|---|
 | `GatewayServer` | WebSocket server; registers handlers, dispatches requests |
 | `HandlerRegistry` | Maps method names → async handler functions |
-| `JobResultCache` | Idempotent result cache with TTL (dedup concurrent requests) |
-| `EventBroadcaster` | Fan-out execution events to all subscribers |
+| `JobResultCache` | Result cache with TTL, keyed by idempotency key |
+| `EventBroadcaster` | Fan-out of execution events to subscriber callbacks |
 | `GatewayClient` | Async client for connecting to a GatewayServer |
 
 ---
 
-## GatewayServer
+## Server and client
+
+Handlers are `async def handler(params, ctx)`: `params` is the request's
+params dict and `ctx` is `{"server": GatewayServer, "request": RequestEnvelope}`.
+The client's `send()` returns the whole response dict, not just the handler's
+return value.
 
 ```python
-from nodus_gateway import GatewayServer, HandlerRegistry
+import asyncio
+from nodus_gateway import GatewayClient, GatewayServer, HandlerRegistry
 
 registry = HandlerRegistry()
 
 @registry.register("agent.run")
-async def handle_agent_run(params: dict) -> dict:
-    return {"status": "ok", "run_id": "run-123"}
+async def handle_agent_run(params, ctx):
+    return {"status": "ok", "objective": params["objective"]}
 
-server = GatewayServer(host="127.0.0.1", port=18789, registry=registry)
-await server.start()   # blocks until stopped
-# await server.stop()
+
+async def main():
+    server = GatewayServer(host="127.0.0.1", port=18789, handler_registry=registry)
+    await server.start()   # returns once the server is listening
+    try:
+        async with GatewayClient("ws://127.0.0.1:18789") as client:
+            response = await client.send("agent.run", {"objective": "hello"})
+            print(response["ok"], response["result"])
+
+            missing = await client.send("no.such.method", {})
+            print(missing["ok"], missing["error"])
+    finally:
+        await server.stop()
+
+asyncio.run(main())
 ```
 
-Requires `pip install "nodus-gateway[websockets]"` for the WebSocket transport.
-Without `websockets` installed, `GatewayServer` raises `ImportError` on start.
+Output:
+
+```
+True {'status': 'ok', 'objective': 'hello'}
+False Unknown method: 'no.such.method'
+```
+
+`GatewayServer` arguments are keyword-only: `host` (default `"127.0.0.1"`),
+`port` (default 18789), `handler_registry`, `cache_ttl` (seconds, default 30)
+and `broadcaster`. `server.register_handler(method, fn)` adds a handler
+directly. Without `websockets` installed, `start()` raises `ImportError`, and
+so does `GatewayClient.connect()`.
+
+A response is `{"id", "ok", "result"}` on success and `{"id", "ok": False,
+"error"}` on failure. One connection's requests are handled one at a time, in
+order.
+
+### Idempotency
+
+Every request carries an `idempotency_key` (`client.send(..., idempotency_key=...)`;
+by default the request id, so every request is distinct). The server stores
+each outcome in its `JobResultCache` for `cache_ttl` seconds, and a later
+request with the same key gets the stored outcome, marked `"_cached": True`,
+without the handler running again. Points to know in 0.1.2:
+
+- Failures are stored too. A retry with the same key within the TTL gets
+  `{"ok": False, "result": None, "_cached": True}` (with no `"error"` text),
+  even if the handler would now succeed or was registered since.
+- The outcome is stored only once the handler finishes. Two requests with the
+  same key on **different** connections at the same time both run the handler.
 
 ---
 
@@ -65,16 +111,29 @@ registry = HandlerRegistry()
 
 # Decorator form
 @registry.register("memory.read")
-async def handle_memory_read(params: dict) -> dict:
+async def handle_memory_read(params, ctx):
     return {"value": "..."}
 
 # Imperative form
-registry.register("memory.write", handle_write)
+async def handle_write(params, ctx):
+    return {"written": True}
 
-handler = registry.get("memory.read")   # callable | None
-methods = registry.list_methods()        # list[str]
-registry.unregister("memory.read")
+registry.add("memory.write", handle_write)
+
+print(registry.get("memory.read") is handle_memory_read)  # callable | None
+print(registry.methods())                                 # list[str]
+print("memory.write" in registry)
 ```
+
+Output:
+
+```
+True
+['memory.read', 'memory.write']
+True
+```
+
+There is no `unregister`; registering a method again replaces its handler.
 
 ---
 
@@ -83,34 +142,71 @@ registry.unregister("memory.read")
 ```python
 from nodus_gateway import JobResultCache
 
-cache = JobResultCache(ttl_seconds=300)
+cache = JobResultCache(ttl_seconds=300, max_size=10_000)
 
-# Store and retrieve results by job ID
-cache.set("job-abc", {"result": "done"})
-result = cache.get("job-abc")    # dict | None (None if expired)
-cache.evict_expired()            # remove expired entries
-len(cache)
+cache.set("job-abc", {"result": "done"})        # ok=True by default
+entry = cache.get("job-abc")                    # CacheEntry | None (None once expired)
+print(entry.result, entry.ok)
+print(cache.get("unknown"))
+print(cache.evict_expired())                    # number of expired entries removed
+print(len(cache))
 ```
 
-Used internally by `GatewayServer` to make concurrent duplicate requests
-idempotent — only the first call executes; subsequent calls get the cached result.
+Output:
+
+```
+{'result': 'done'} True
+None
+0
+1
+```
+
+`get()` returns a `CacheEntry` (`result`, `ok`, `created_at`), not the bare
+result. When `max_size` is reached, `set()` evicts the oldest entry.
+`GatewayServer` uses one of these for idempotency (see above).
 
 ---
 
 ## EventBroadcaster
 
+Subscribers are plain callables that receive each event as a **JSON string**.
+Subscribe to one run's events with `run_id=`, or to every event with the
+default `run_id=None`.
+
 ```python
+import json
 from nodus_gateway import EventBroadcaster
 
 broadcaster = EventBroadcaster()
 
-def my_handler(event: dict) -> None:
-    print(event["type"], event["payload"])
+def on_event(message: str) -> None:
+    event = json.loads(message)
+    print(event["event_type"], event["run_id"], event["payload"])
 
-sub_id = broadcaster.subscribe(my_handler)
-broadcaster.broadcast({"type": "flow.completed", "payload": {"id": "f1"}})
-broadcaster.unsubscribe(sub_id)
+broadcaster.subscribe(on_event, run_id="run-1")       # returns None
+notified = broadcaster.broadcast("flow.completed", "run-1", {"id": "f1"})
+print(notified)                                       # subscribers notified
+print(broadcaster.subscriber_count("run-1"))
+broadcaster.unsubscribe(on_event, run_id="run-1")
+print(broadcaster.broadcast("flow.completed", "run-1", {"id": "f1"}))
 ```
+
+Output:
+
+```
+flow.completed run-1 {'id': 'f1'}
+1
+1
+0
+```
+
+The JSON also carries a `timestamp` (UTC, ISO 8601). Exceptions raised by a
+subscriber are logged at debug level and not counted.
+
+`GatewayServer` holds an `EventBroadcaster` (`server.broadcaster`), but in
+0.1.2 it does not subscribe connected clients to it: nothing in the package
+forwards broadcast events over the WebSocket. To push events to clients, a
+handler or subscriber has to send on the connection itself.
 
 ---
 
@@ -119,25 +215,28 @@ broadcaster.unsubscribe(sub_id)
 ```python
 from nodus_gateway import GatewayClient
 
-async with GatewayClient("ws://127.0.0.1:18789") as client:
-    response = await client.send("agent.run", {"objective": "hello"})
-    # response is the handler's return value
-
-    # Subscribe to events
-    client.subscribe(lambda event: print(event))
+client = GatewayClient("ws://127.0.0.1:18789")     # the default URL
+client.subscribe_events(lambda message: print(message))
 ```
 
-Requires `websockets` for the actual WebSocket connection.
+- `async with GatewayClient(url) as client` connects and disconnects; or call
+  `await client.connect()` / `await client.disconnect()`.
+- `await client.send(method, params, *, idempotency_key=None)` returns the
+  response dict, waiting up to 30 seconds.
+- `subscribe_events(handler)` (or `GatewayClient(url, event_handler=...)`)
+  receives any server message that is not the response to a pending request,
+  as a decoded dict. One handler at a time; a new call replaces it.
 
 ---
 
 ## Design
 
-- **No required dependencies.** Core components (HandlerRegistry, JobResultCache,
-  EventBroadcaster) are pure stdlib. WebSocket transport is opt-in.
+- **One required dependency, `nodus-protocol`.** Core components
+  (HandlerRegistry, JobResultCache, EventBroadcaster) are pure stdlib; the
+  WebSocket transport is the opt-in `[websockets]` extra (`websockets>=14.0,<17`).
 - **Thread-safe.** `JobResultCache` and `EventBroadcaster` use `threading.Lock`.
-- **Idempotent dispatch.** `JobResultCache` deduplicates concurrent requests
-  with the same job ID.
+- **Idempotent dispatch.** `JobResultCache` returns a stored outcome for a
+  repeated idempotency key within the TTL.
 
 ---
 

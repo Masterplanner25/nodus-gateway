@@ -50,31 +50,42 @@ Initial release.
 
 ### Added
 
-- **`HandlerRegistry`** — maps method name strings to async handler functions.
-  `register(method, fn)` (decorator and imperative forms). `get(method)`,
-  `list_methods()`, `unregister(method)`.
+> Corrected 2026-12-05: the entry as first written described an API that did
+> not ship (`list_methods`, `unregister`, two-argument `register`,
+> `broadcast(event)`, `client.subscribe`). The list below is checked against
+> the 0.1.0 release commit (`4159f7e`); the public API has not changed since.
 
-- **`JobResultCache`** — idempotent result cache with TTL. `set(job_id, result)`,
-  `get(job_id)` (returns `None` if expired), `evict_expired()`, `len`.
-  Thread-safe via `threading.Lock`.
+- **`HandlerRegistry`** — maps method names to async handlers
+  `async def h(params, ctx)`. `register(method)` (decorator only),
+  `add(method, fn)` (imperative), `get(method)`, `methods()`, `in`.
 
-- **`EventBroadcaster`** — fan-out event distribution. `subscribe(handler)`
-  returns a subscription ID. `unsubscribe(sub_id)`. `broadcast(event)` delivers
-  to all active subscribers. Thread-safe.
+- **`JobResultCache(ttl_seconds=30.0, max_size=10_000)`** — result cache with
+  TTL. `set(key, result, *, ok=True)`, `get(key)` (returns a `CacheEntry` with
+  `result`, `ok`, `created_at`, or `None` once expired), `evict_expired()`,
+  `len`. Thread-safe via `threading.Lock`.
 
-- **`GatewayServer`** — WebSocket coordination hub. `start()` / `stop()`.
-  Uses `HandlerRegistry` for dispatch, `JobResultCache` for idempotency.
-  Requires `websockets>=12.0` (`[websockets]` extra); raises `ImportError`
-  gracefully when not installed (`_WS_AVAILABLE` guard).
+- **`EventBroadcaster`** — fan-out event distribution to callables that
+  receive a JSON string. `subscribe(fn, run_id=None)`,
+  `unsubscribe(fn, run_id=None)`, `broadcast(event_type, run_id, payload)`
+  (returns the number notified), `subscriber_count(run_id=None)`. Thread-safe.
 
-- **`GatewayClient`** — async WebSocket client. Context manager
-  (`async with GatewayClient(url) as client`). `send(method, params)` →
-  response dict. `subscribe(handler)` for incoming events.
+- **`GatewayServer(*, host, port, handler_registry, cache_ttl, broadcaster)`**
+  — WebSocket coordination hub. `start()` / `stop()`,
+  `register_handler(method, fn)`. Uses `HandlerRegistry` for dispatch and
+  `JobResultCache` for idempotency keys. Requires `websockets>=12.0`
+  (`[websockets]` extra); `start()` raises `ImportError` when it is not
+  installed (`_WS_AVAILABLE` guard).
+
+- **`GatewayClient(url, *, event_handler=None)`** — async WebSocket client.
+  Context manager (`async with GatewayClient(url) as client`).
+  `send(method, params, *, idempotency_key=None)` → response dict.
+  `subscribe_events(handler)` for server-pushed messages.
 
 - **19 tests** in `tests/test_gateway.py`.
 
-- **No required dependencies** — pure stdlib. Optional `[websockets]` extra
-  adds `websockets>=12.0` for the transport layer.
+- **No declared dependencies.** Optional `[websockets]` extra adds
+  `websockets>=12.0` for the transport layer. (The server imported
+  `nodus-protocol` without declaring it; fixed in 0.1.2.)
 
 [0.1.2]: https://github.com/Masterplanner25/nodus-gateway/releases/tag/v0.1.2
 [0.1.1]: https://pypi.org/project/nodus-gateway/0.1.1/
