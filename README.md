@@ -5,7 +5,8 @@
 A typed message exchange point where agents, channels, and tools connect to
 send `RequestEnvelope` / `ResponseEnvelope` / `EventEnvelope` messages.
 Provides handler dispatch, idempotency caching, event broadcasting, and an
-async client. No required dependencies — WebSocket transport is optional.
+async client. One required dependency, `nodus-protocol` (the envelope format
+every request is parsed with); the WebSocket transport is optional.
 
 > **Status:** v0.1.0 — published on [PyPI](https://pypi.org/project/nodus-gateway/).
 

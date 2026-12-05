@@ -14,14 +14,13 @@ It is a standalone package in the Nodus ecosystem (Tier 3 in the language repo's
 - It does **not** depend on `nodus-lang`, and it is **not** a registered dependent: the
   language repo's release gate (`C:\dev\Coding Language\tools\nodus_lang_dependents.json`)
   does not run this suite.
-- **It needs `nodus-protocol` at runtime but does not declare it.** `GatewayServer.
-  _handle_message` does `from nodus_protocol import decode` inside a `try` whose
-  `except Exception` turns any failure into a `"Parse error: ..."` response. Without
-  nodus-protocol installed, every message gets `{"ok": False, "error": "Parse error:
-  ..."}` and nothing says why (checked 2026-12-05 by hiding the module). The published
-  0.1.1 metadata has no `nodus-protocol` requirement. The language repo's
-  `docs/ecosystem/PACKAGE_QUICK_REF.md` and this repo's `llms.txt` do say it is
-  required. `C:\dev\nodus-protocol` is the wire format this server parses.
+- **It requires `nodus-protocol`**, the wire format the server parses every request with
+  (`decode`, imported at the top of `server.py`). Through 0.1.1 it was undeclared and
+  imported inside the parser's `try`, so without it every request was answered
+  `"Parse error: No module named 'nodus_protocol'"` and nothing said a package was
+  missing (#5). Keep it a module-level import: a failure inside the request path is
+  reported to the client as the client's fault. `C:\dev
+odus-protocol` is that repo.
 - `C:\dev\claw` (repo `infinityclaw`) lists it as a dependency but does not import it.
 
 ## Running and testing
@@ -34,7 +33,7 @@ cd C:\dev\nodus-gateway
 Unlike its siblings, this package is **not installed** in the language repo's `.venv`;
 the tests import `nodus_gateway` from this checkout because pytest puts the repo root on
 `sys.path` (`tests/__init__.py`). They need `websockets` and `pytest-asyncio` (the `dev`
-extra) and `nodus-protocol`, all of which that venv has. **There is no CI in this repo**
+extra) and `nodus-protocol` (a dependency), all of which that venv has. **There is no CI in this repo**
 (no `.github/workflows/`): a local run is the only check before merge.
 
 `test_client_server_roundtrip` starts a real server on the **fixed port 19999**. If

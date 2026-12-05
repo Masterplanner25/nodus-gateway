@@ -1,10 +1,15 @@
 """GatewayServer — WebSocket coordination hub."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any, Optional
+
+# Required (#5). This was imported inside the request parser's `try`, whose
+# `except Exception` answered every request with "Parse error: No module named
+# 'nodus_protocol'" when the package was absent, and it was not declared as a
+# dependency. A missing dependency now fails at import, where it belongs.
+from nodus_protocol import decode
 
 from .broadcast import EventBroadcaster
 from .cache import JobResultCache
@@ -76,7 +81,6 @@ class GatewayServer:
 
     async def _handle_message(self, raw: str) -> dict[str, Any]:
         try:
-            from nodus_protocol import decode, ResponseEnvelope  # noqa: PLC0415
             request = decode(raw)
         except Exception as exc:
             return {"id": "unknown", "ok": False, "error": f"Parse error: {exc}"}
