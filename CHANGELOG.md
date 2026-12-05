@@ -7,6 +7,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [0.1.2] — 2026-12-05
+
 ### Fixed
 
 - **#5: nodus-protocol was required at runtime but not declared.** The server
@@ -72,4 +76,6 @@ Initial release.
 - **No required dependencies** — pure stdlib. Optional `[websockets]` extra
   adds `websockets>=12.0` for the transport layer.
 
-[0.1.0]: https://github.com/Masterplanner25/nodus-gateway/releases/tag/v0.1.0
+[0.1.2]: https://github.com/Masterplanner25/nodus-gateway/releases/tag/v0.1.2
+[0.1.1]: https://pypi.org/project/nodus-gateway/0.1.1/
+[0.1.0]: https://pypi.org/project/nodus-gateway/0.1.0/
