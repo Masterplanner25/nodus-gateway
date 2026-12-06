@@ -89,16 +89,21 @@ order.
 ### Idempotency
 
 Every request carries an `idempotency_key` (`client.send(..., idempotency_key=...)`;
-by default the request id, so every request is distinct). The server stores
-each outcome in its `JobResultCache` for `cache_ttl` seconds, and a later
-request with the same key gets the stored outcome, marked `"_cached": True`,
-without the handler running again. Points to know in 0.1.2:
+by default the request id, so every request is distinct). The handler runs at
+most once per key at a time:
 
-- Failures are stored too. A retry with the same key within the TTL gets
-  `{"ok": False, "result": None, "_cached": True}` (with no `"error"` text),
-  even if the handler would now succeed or was registered since.
-- The outcome is stored only once the handler finishes. Two requests with the
-  same key on **different** connections at the same time both run the handler.
+- **Successes** are stored in the server's `JobResultCache` for `cache_ttl`
+  seconds. A later request with the same key gets the stored result, marked
+  `"_cached": True`, and the handler doesn't run again.
+- **Failures are not stored.** That covers an unknown method and a handler that
+  raised. A retry with the same key runs the handler again, so it can succeed
+  after a transient error, or once the method has been registered. In 0.1.2 and
+  earlier, failures were cached and replayed without their error text (#9).
+- **A request whose key is already running waits for that run**, on any
+  connection, and gets its outcome marked `"_cached": True`. A failure includes
+  its `"error"` text. If the running request is cancelled, for example because its
+  connection drops, a waiting request runs the handler itself. In 0.1.2 and
+  earlier, concurrent requests with one key all ran the handler (#10).
 
 ---
 
@@ -235,8 +240,8 @@ client.subscribe_events(lambda message: print(message))
   (HandlerRegistry, JobResultCache, EventBroadcaster) are pure stdlib; the
   WebSocket transport is the opt-in `[websockets]` extra (`websockets>=14.0,<17`).
 - **Thread-safe.** `JobResultCache` and `EventBroadcaster` use `threading.Lock`.
-- **Idempotent dispatch.** `JobResultCache` returns a stored outcome for a
-  repeated idempotency key within the TTL.
+- **Idempotent dispatch.** One handler run per idempotency key at a time. A
+  success is replayed for `cache_ttl` seconds; a failure is not.
 
 ---
 

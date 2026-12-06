@@ -1,6 +1,7 @@
 """GatewayServer — WebSocket coordination hub."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Optional
@@ -54,6 +55,9 @@ class GatewayServer:
         self._broadcaster = broadcaster or EventBroadcaster()
         self._server = None
         self._clients: set = set()
+        # idempotency key -> outcome of the handler run now executing for it,
+        # as (ok, result-or-error-text). Touched only on the server's event loop.
+        self._in_flight: dict[str, asyncio.Future] = {}
 
     def register_handler(self, method: str, fn) -> None:
         """Register an async handler for *method*."""
@@ -85,38 +89,65 @@ class GatewayServer:
         except Exception as exc:
             return {"id": "unknown", "ok": False, "error": f"Parse error: {exc}"}
 
-        # Idempotency check
         idem_key = getattr(request, "idempotency_key", None) or request.id
-        cached = self._cache.get(idem_key)
-        if cached is not None:
-            return {
-                "id": request.id,
-                "ok": cached.ok,
-                "result": cached.result,
-                "_cached": True,
-            }
+
+        while True:
+            # Only successes are cached (#9): a retry after a failure is the
+            # normal reason to reuse a key, so it must reach the handler again.
+            cached = self._cache.get(idem_key)
+            if cached is not None:
+                return {
+                    "id": request.id,
+                    "ok": cached.ok,
+                    "result": cached.result,
+                    "_cached": True,
+                }
+
+            # A request whose key is already running waits for that run and
+            # shares its outcome instead of running the handler again (#10).
+            running = self._in_flight.get(idem_key)
+            if running is None:
+                break
+            try:
+                ok, value = await asyncio.shield(running)
+            except asyncio.CancelledError:
+                if running.cancelled():
+                    # The run was abandoned, not this request: look again,
+                    # and run the handler here if nobody else has.
+                    continue
+                raise
+            reply: dict[str, Any] = {"id": request.id, "ok": ok, "_cached": True}
+            reply["result" if ok else "error"] = value
+            return reply
 
         handler = self._handlers.get(request.method)
         if handler is None:
-            result = {
+            return {
                 "id": request.id,
                 "ok": False,
                 "error": f"Unknown method: {request.method!r}",
             }
-            self._cache.set(idem_key, None, ok=False)
-            return result
 
+        run: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._in_flight[idem_key] = run
         try:
             ctx = {"server": self, "request": request}
             handler_result = await handler(request.params, ctx)
-            result = {"id": request.id, "ok": True, "result": handler_result}
-            self._cache.set(idem_key, handler_result, ok=True)
-            return result
         except Exception as exc:
             logger.warning("[GatewayServer] handler error for %r: %s", request.method, exc)
-            result = {"id": request.id, "ok": False, "error": str(exc)}
-            self._cache.set(idem_key, None, ok=False)
-            return result
+            run.set_result((False, str(exc)))
+            return {"id": request.id, "ok": False, "error": str(exc)}
+        else:
+            self._cache.set(idem_key, handler_result, ok=True)
+            run.set_result((True, handler_result))
+            return {"id": request.id, "ok": True, "result": handler_result}
+        finally:
+            if not run.done():
+                # Cancelled (or a BaseException) before an outcome: waiters
+                # retry rather than inherit it.
+                run.cancel()
+            if self._in_flight.get(idem_key) is run:
+                del self._in_flight[idem_key]
 
     async def start(self) -> None:
         """Start the WebSocket server (non-blocking — returns when server is ready)."""
