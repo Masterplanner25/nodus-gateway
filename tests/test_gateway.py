@@ -91,7 +91,7 @@ def test_broadcast_to_specific_run():
     assert count == 1
     msg = json.loads(received[0])
     assert msg["event_type"] == "agent.block"
-    assert msg["run_id"] == "run-1"
+    assert msg["correlation_id"] == "run-1"
 
 
 def test_broadcast_global_subscriber():

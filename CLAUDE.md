@@ -72,8 +72,18 @@ regression you caused.
   `unregister`; `JobResultCache.get()` returns a `CacheEntry`, not the result;
   `EventBroadcaster.subscribe(fn, run_id=None)` returns nothing and
   `broadcast(event_type, run_id, payload)` takes three arguments;
-  `GatewayClient.subscribe_events()`, not `subscribe()`. Run any README block you
-  change.
+  `GatewayClient.subscribe_events(handler)` sets the event handler, and
+  `subscribe(run_id=None)` / `unsubscribe(run_id=None)` ask the server for events.
+  Run any README block you change.
+- **Everything on the wire is a nodus-protocol envelope** (#14). Replies are built by
+  `GatewayServer._reply` (`encode(ResponseEnvelope)`, plus the extra `_cached` key),
+  events by `EventBroadcaster.broadcast` (`encode(EventEnvelope)`, run id in
+  `correlation_id`), and requests by `GatewayClient.send`. Don't hand-build JSON for
+  any of them. Every failure reply sets an `error_code`; the README lists them.
+- **`events.subscribe` / `events.unsubscribe` are answered by the server itself**
+  (`_handle_subscription`), ahead of the handler registry and the idempotency
+  cache. `register_handler` refuses those names. Subscriptions are per connection
+  (`_EventStream`) and end when it closes.
 - Async tests use `asyncio.run()` or `pytest-asyncio`, never
   `asyncio.get_event_loop()` (`CONTRIBUTING.md`). Shared state is guarded with
   `threading.Lock`.

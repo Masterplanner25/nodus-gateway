@@ -83,4 +83,5 @@ async def test_a_wellformed_request_parses():
     server.register_handler("echo", echo)
     raw = json.dumps({"_type": "request", "id": "r1", "method": "echo", "params": {"a": 1},
                       "idempotency_key": "k1", "protocol_version": "1.0"})
-    assert await server._handle_message(raw) == {"id": "r1", "ok": True, "result": {"a": 1}}
+    reply = await server._handle_message(raw)
+    assert (reply["_type"], reply["id"], reply["ok"], reply["result"]) == ("response", "r1", True, {"a": 1})

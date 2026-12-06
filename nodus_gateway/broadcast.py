@@ -1,15 +1,17 @@
 """Broadcast execution events to subscribed gateway clients."""
 from __future__ import annotations
 
-import json
 import logging
 import threading
-from datetime import datetime, timezone
 from typing import Any, Callable, Optional
+
+from nodus_protocol import EventEnvelope, encode
 
 logger = logging.getLogger(__name__)
 
-BroadcastSubscriber = Callable[[str], None]   # receives JSON-encoded event string
+# Receives each event as the JSON a WebSocket client gets: an encoded
+# nodus-protocol EventEnvelope (#14).
+BroadcastSubscriber = Callable[[str], None]
 
 
 class EventBroadcaster:
@@ -46,22 +48,33 @@ class EventBroadcaster:
         - global subscribers (registered with run_id=None)
 
         An event with ``run_id=None`` belongs to no run and reaches only the
-        global subscribers, each once.
+        global subscribers. A subscriber registered both for the run and
+        globally is called once.
+
+        Each subscriber receives ``encode(EventEnvelope(...))``: ``_type``
+        ``"event"``, *event_type*, *payload*, a UTC ``timestamp``, and the
+        run id as ``correlation_id``.
 
         Returns the number of subscribers notified.
         """
-        message = json.dumps({
-            "event_type": event_type,
-            "run_id": run_id,
-            "payload": payload,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+        message = encode(EventEnvelope(
+            event_type=event_type,
+            payload=payload,
+            correlation_id=run_id,
+        ))
 
         with self._lock:
             # Global subscribers live under the key None, so for an event with
             # no run_id the run's list *is* the global list: add it once (#12).
             targets = list(self._subscribers.get(run_id, [])) if run_id is not None else []
             targets += list(self._subscribers.get(None, []))
+        # Once per subscriber, even if it is registered under both keys. By
+        # equality, so a bound method obtained twice still counts as one.
+        unique: list[BroadcastSubscriber] = []
+        for sub in targets:
+            if sub not in unique:
+                unique.append(sub)
+        targets = unique
 
         notified = 0
         for sub in targets:

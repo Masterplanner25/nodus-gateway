@@ -82,9 +82,27 @@ and `broadcaster`. `server.register_handler(method, fn)` adds a handler
 directly. Without `websockets` installed, `start()` raises `ImportError`, and
 so does `GatewayClient.connect()`.
 
-A response is `{"id", "ok", "result"}` on success and `{"id", "ok": False,
-"error"}` on failure. One connection's requests are handled one at a time, in
-order.
+Every reply is a nodus-protocol `ResponseEnvelope`, sent as `encode(...)`:
+`_type` (`"response"`), `id`, `ok`, `result`, `error`, `error_code`, `trace_id`
+(echoed from the request) and `duration_ms` (always `null` for now). Any peer can
+read it with `nodus_protocol.decode`. Through 0.1.2 replies were plain
+`{"id", "ok", "result"/"error"}` objects with no `_type`, and `decode` rejected
+them (#14). On a failure, `error` is the message and `error_code` says which kind:
+
+| `error_code` | When |
+|---|---|
+| `parse_error` | `decode` refused the message: malformed JSON, a missing field, an unsupported `protocol_version` |
+| `invalid_request` | The message was a response or event envelope, not a request |
+| `method_not_found` | No handler is registered for the method |
+| `handler_error` | The handler raised, or returned something that isn't JSON-serialisable |
+| `invalid_params` | `events.subscribe` / `events.unsubscribe` got a bad `run_id` |
+| `unsupported` | `events.subscribe` / `events.unsubscribe` outside a WebSocket connection |
+
+The reply carries the request's `id` whenever the message has a readable string
+`id`, even if it failed to parse. Only a message with no usable `id` is answered
+with `"id": "unknown"`. Through 0.1.2, every parse error said `"unknown"`, so the
+client's pending `send()` never saw it. One connection's requests are handled one
+at a time, in order.
 
 ### Idempotency
 
@@ -94,7 +112,8 @@ most once per key at a time:
 
 - **Successes** are stored in the server's `JobResultCache` for `cache_ttl`
   seconds. A later request with the same key gets the stored result, marked
-  `"_cached": True`, and the handler doesn't run again.
+  `"_cached": True`, and the handler doesn't run again. `_cached` is an extra key
+on the reply, not an envelope field, so `decode` drops it.
 - **Failures are not stored.** That covers an unknown method and a handler that
   raised. A retry with the same key runs the handler again, so it can succeed
   after a transient error, or once the method has been registered. In 0.1.2 and
@@ -174,11 +193,14 @@ result. When `max_size` is reached, `set()` evicts the oldest entry.
 
 ## EventBroadcaster
 
-Subscribers are plain callables that receive each event as a **JSON string**.
+Subscribers are plain callables that receive each event as a **JSON string**:
+an encoded nodus-protocol `EventEnvelope`, the same message a subscribed
+WebSocket client gets. The run id is its `correlation_id`.
 Subscribe to one run's events with `run_id=`, or to every event with the
 default `run_id=None`. An event broadcast with `run_id=None` belongs to no run
 and reaches only the global subscribers, each once. Through 0.1.2 each global
-subscriber received it twice (#12).
+subscriber received it twice (#12). A subscriber registered for a run *and*
+globally is called once per event.
 
 ```python
 import json
@@ -188,7 +210,7 @@ broadcaster = EventBroadcaster()
 
 def on_event(message: str) -> None:
     event = json.loads(message)
-    print(event["event_type"], event["run_id"], event["payload"])
+    print(event["event_type"], event["correlation_id"], event["payload"])
 
 broadcaster.subscribe(on_event, run_id="run-1")       # returns None
 notified = broadcaster.broadcast("flow.completed", "run-1", {"id": "f1"})
@@ -207,13 +229,53 @@ flow.completed run-1 {'id': 'f1'}
 0
 ```
 
-The JSON also carries a `timestamp` (UTC, ISO 8601). Exceptions raised by a
-subscriber are logged at debug level and not counted.
+The JSON also carries `_type` (`"event"`), `source`, `trace_id` (both `null`)
+and a `timestamp` (UTC, ISO 8601). Through 0.1.2 it was
+`{"event_type", "run_id", "payload", "timestamp"}`, with `run_id` where
+`correlation_id` is now. Exceptions raised by a subscriber are logged at debug
+level and not counted.
 
-`GatewayServer` holds an `EventBroadcaster` (`server.broadcaster`), but in
-0.1.2 it does not subscribe connected clients to it: nothing in the package
-forwards broadcast events over the WebSocket. To push events to clients, a
-handler or subscriber has to send on the connection itself.
+### Events over the WebSocket
+
+A connected client receives events only after it asks for them. The server
+answers two built-in methods itself: `events.subscribe` and `events.unsubscribe`,
+with params `{"run_id": "<id>"}` for one run, or `{}` for every event.
+`GatewayClient.subscribe(run_id=None)` and `unsubscribe(run_id=None)` send them.
+Each connection receives only the events it subscribed to, each event once.
+Its subscriptions end when it disconnects. Through 0.1.2, the server's
+broadcaster reached no client at all (#11).
+
+```python
+import asyncio
+from nodus_gateway import GatewayClient, GatewayServer
+
+
+async def main():
+    server = GatewayServer(port=18790)
+    await server.start()
+    try:
+        async with GatewayClient("ws://127.0.0.1:18790") as client:
+            client.subscribe_events(lambda event: print(event["event_type"], event["correlation_id"]))
+            await client.subscribe("run-1")
+            server.broadcaster.broadcast("flow.completed", "run-2", {})   # not subscribed
+            server.broadcaster.broadcast("flow.completed", "run-1", {"id": "f1"})
+            await asyncio.sleep(0.1)
+    finally:
+        await server.stop()
+
+asyncio.run(main())
+```
+
+Output:
+
+```
+flow.completed run-1
+```
+
+`broadcast()` can be called from any thread. Each connection queues up to 1000
+events; past that, new events for that connection are dropped and a warning is
+logged. `events.subscribe` and `events.unsubscribe` aren't cached, and
+`register_handler` refuses those two names.
 
 ---
 
@@ -233,17 +295,26 @@ client.subscribe_events(lambda message: print(message))
   connection closes first, however it closes, or is already closed, it raises
   `ConnectionError("Connection closed")` at once. Through 0.1.2 a normal close
   left it waiting out the 30 seconds (#13).
+- `send()` sends `encode(RequestEnvelope(...))` at nodus-protocol's
+  `PROTOCOL_VERSION`. It returns the reply as a dict, the `ResponseEnvelope`
+  JSON plus `_cached` when present. Replies from a 0.1.x server, which have no
+  `_type`, still resolve.
+- `await client.subscribe(run_id=None)` / `await client.unsubscribe(run_id=None)`
+  ask for, or stop, one run's events or all events (see
+  [Events over the WebSocket](#events-over-the-websocket)). They return the reply dict.
 - `subscribe_events(handler)` (or `GatewayClient(url, event_handler=...)`)
-  receives any server message that is not the response to a pending request,
-  as a decoded dict. One handler at a time; a new call replaces it.
+  receives each event (`_type` `"event"`) as a dict. One handler at a time; a
+  new call replaces it. Other messages that match no pending request are
+  dropped. Through 0.1.2, the handler received those too.
 
 ---
 
 ## Design
 
-- **One required dependency, `nodus-protocol`.** Core components
-  (HandlerRegistry, JobResultCache, EventBroadcaster) are pure stdlib; the
-  WebSocket transport is the opt-in `[websockets]` extra (`websockets>=14.0,<17`).
+- **One required dependency, `nodus-protocol`.** It defines every message the
+  gateway sends and receives. `HandlerRegistry` and `JobResultCache` are pure
+  stdlib. The WebSocket transport is the opt-in `[websockets]` extra
+  (`websockets>=14.0,<17`).
 - **Thread-safe.** `JobResultCache` and `EventBroadcaster` use `threading.Lock`.
 - **Idempotent dispatch.** One handler run per idempotency key at a time. A
   success is replayed for `cache_ttl` seconds; a failure is not.
