@@ -37,10 +37,12 @@ nodus-protocol is the editable checkout at `C:\dev\nodus-protocol`, so a local r
 tests against nodus-protocol's `main`, while CI tests against the release on PyPI.
 
 **CI** (`.github/workflows/ci.yml`, since 2026-12-05) runs one job, `test`, on every push
-and PR. It installs the `dev` extra on Python 3.11 and runs pytest. It builds the wheel and
-sdist and runs `twine check`. Then it installs the wheel *without* the `[websockets]`
-extra and checks three things: that `nodus_gateway` imports, that `websockets` is
-absent, and that `GatewayServer.start()` raises an `ImportError` naming the extra.
+and PR. It installs the `dev` extra and runs pytest on Python 3.11, 3.12 and 3.13, the
+versions the classifiers in `pyproject.toml` list, so a new classifier needs a matching
+version in the job. It builds the wheel and sdist on 3.11 and runs `twine check`. Then it installs the wheel *without* the `[websockets]`
+extra and checks four things: that `nodus_gateway` imports, that `websockets` is
+absent, that `GatewayServer.start()` raises an `ImportError` naming the extra, and
+that the wheel ships `py.typed`.
 `test` is meant to be the required status check on `main`, with branches up to date. If
 the job is renamed, the protection rule has to change with it.
 
