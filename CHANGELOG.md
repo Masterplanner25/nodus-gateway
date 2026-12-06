@@ -7,6 +7,20 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **#9: failures were stored in the idempotency cache.** An unknown method or a
+  handler that raised was cached for `cache_ttl` seconds. A retry with the same
+  `idempotency_key` got `{"ok": false, "result": null, "_cached": true}`, with no
+  error text, and never reached the handler, even once the method was registered or
+  the error had passed. Only successes are cached now.
+- **#10: concurrent requests with one idempotency key all ran the handler.** The
+  cache was written only after the handler finished, so a second request arriving
+  in the meantime, for example a retry on a new connection, ran it again. Now a
+  request whose key is in flight waits for that run and shares its outcome, marked
+  `"_cached": true`, with the error text if the run failed. If the running request
+  is cancelled, a waiting request runs the handler itself.
+
 ---
 
 ## [0.1.2] — 2026-12-05
