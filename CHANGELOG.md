@@ -20,6 +20,18 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request whose key is in flight waits for that run and shares its outcome, marked
   `"_cached": true`, with the error text if the run failed. If the running request
   is cancelled, a waiting request runs the handler itself.
+- **#12: `EventBroadcaster.broadcast(..., run_id=None, ...)` reached each global
+  subscriber twice**, and returned double the count. Global subscribers are stored
+  under `None`, so the run's list and the global list were the same list. An event
+  with no run now reaches each global subscriber once.
+- **#13: a pending `GatewayClient.send()` waited out its 30-second timeout when the
+  server closed the connection normally.** Pending requests were failed only when
+  the receive loop raised, and on a normal close (1000/1001) it just ends. Now they
+  fail with `ConnectionError("Connection closed")` however the loop ends, and
+  `send()` on a closed connection raises at once. Three more fixes in the same code:
+  - a request that times out, or whose send fails, is removed from the pending map;
+  - a JSON frame that isn't an object (`[1]`) no longer ends the receive loop;
+  - the receive task is kept referenced, so it can't be garbage-collected.
 
 ---
 

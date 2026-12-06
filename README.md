@@ -176,7 +176,9 @@ result. When `max_size` is reached, `set()` evicts the oldest entry.
 
 Subscribers are plain callables that receive each event as a **JSON string**.
 Subscribe to one run's events with `run_id=`, or to every event with the
-default `run_id=None`.
+default `run_id=None`. An event broadcast with `run_id=None` belongs to no run
+and reaches only the global subscribers, each once. Through 0.1.2 each global
+subscriber received it twice (#12).
 
 ```python
 import json
@@ -227,7 +229,10 @@ client.subscribe_events(lambda message: print(message))
 - `async with GatewayClient(url) as client` connects and disconnects; or call
   `await client.connect()` / `await client.disconnect()`.
 - `await client.send(method, params, *, idempotency_key=None)` returns the
-  response dict, waiting up to 30 seconds.
+  response dict, waiting up to 30 seconds (then `TimeoutError`). If the
+  connection closes first, however it closes, or is already closed, it raises
+  `ConnectionError("Connection closed")` at once. Through 0.1.2 a normal close
+  left it waiting out the 30 seconds (#13).
 - `subscribe_events(handler)` (or `GatewayClient(url, event_handler=...)`)
   receives any server message that is not the response to a pending request,
   as a decoded dict. One handler at a time; a new call replaces it.

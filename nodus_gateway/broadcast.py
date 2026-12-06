@@ -38,12 +38,15 @@ class EventBroadcaster:
             except ValueError:
                 pass
 
-    def broadcast(self, event_type: str, run_id: str, payload: dict[str, Any]) -> int:
+    def broadcast(self, event_type: str, run_id: Optional[str], payload: dict[str, Any]) -> int:
         """Emit an event to all relevant subscribers.
 
         Sends to:
         - subscribers registered for *run_id* specifically
         - global subscribers (registered with run_id=None)
+
+        An event with ``run_id=None`` belongs to no run and reaches only the
+        global subscribers, each once.
 
         Returns the number of subscribers notified.
         """
@@ -55,7 +58,9 @@ class EventBroadcaster:
         })
 
         with self._lock:
-            targets = list(self._subscribers.get(run_id, []))
+            # Global subscribers live under the key None, so for an event with
+            # no run_id the run's list *is* the global list: add it once (#12).
+            targets = list(self._subscribers.get(run_id, [])) if run_id is not None else []
             targets += list(self._subscribers.get(None, []))
 
         notified = 0
