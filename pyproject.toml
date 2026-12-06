@@ -10,8 +10,10 @@ authors = [{ name = "Shawn Knight" }]
 license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.11"
-# server.py parses every request with nodus_protocol.decode (#5).
-dependencies = ["nodus-protocol>=0.1.0"]
+# Every message the gateway sends or parses is a nodus-protocol envelope (#5, #14).
+# 0.2.1: decode refuses unsupported protocol versions (0.2.0) and reports every
+# malformed message as ValueError, which the reply's error_code relies on.
+dependencies = ["nodus-protocol>=0.2.1"]
 
 [project.optional-dependencies]
 websockets = ["websockets>=14.0,<17"]

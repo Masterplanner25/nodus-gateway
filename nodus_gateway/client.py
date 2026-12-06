@@ -7,6 +7,8 @@ import logging
 import uuid
 from typing import Any, Callable, Optional
 
+from nodus_protocol import RequestEnvelope, encode
+
 logger = logging.getLogger(__name__)
 
 
@@ -60,7 +62,10 @@ class GatewayClient:
     ) -> dict[str, Any]:
         """Send a request and wait for the response.
 
-        Returns the response dict (``{"id", "ok", "result"/"error"}``).
+        Returns the response as a dict: the JSON of a nodus-protocol
+        ``ResponseEnvelope`` (``_type``, ``id``, ``ok``, ``result``, ``error``,
+        ``error_code``, ``trace_id``, ``duration_ms``), plus ``"_cached": True``
+        when the server replayed a stored or shared outcome.
 
         Raises:
             RuntimeError:     Not connected.
@@ -75,15 +80,11 @@ class GatewayClient:
             raise ConnectionError("Connection closed")
 
         req_id = str(uuid.uuid4())
-        idem = idempotency_key or req_id
-        message = json.dumps({
-            "_type": "request",
-            "id": req_id,
-            "method": method,
-            "params": params,
-            "idempotency_key": idem,
-            "protocol_version": "1.0",
-        })
+        # protocol_version defaults to nodus-protocol's PROTOCOL_VERSION, and
+        # idempotency_key to the id (#14).
+        message = encode(RequestEnvelope(
+            id=req_id, method=method, params=params, idempotency_key=idempotency_key,
+        ))
 
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         pending = self._pending
@@ -99,8 +100,22 @@ class GatewayClient:
             pending.pop(req_id, None)
 
     def subscribe_events(self, handler: Callable[[dict[str, Any]], None]) -> None:
-        """Register *handler* for server-pushed events."""
+        """Register *handler* for server-pushed events.
+
+        It receives each event as a dict, the JSON of a nodus-protocol
+        ``EventEnvelope``. Events arrive only after :meth:`subscribe`.
+        """
         self._event_handler = handler
+
+    async def subscribe(self, run_id: Optional[str] = None) -> dict[str, Any]:
+        """Ask the server for one run's events, or for every event if *run_id*
+        is None (#11). Returns the server's reply; subscribing twice is
+        harmless."""
+        return await self.send("events.subscribe", {"run_id": run_id})
+
+    async def unsubscribe(self, run_id: Optional[str] = None) -> dict[str, Any]:
+        """Undo :meth:`subscribe` for the same *run_id*."""
+        return await self.send("events.unsubscribe", {"run_id": run_id})
 
     async def _receive_loop(self, ws, pending: dict[str, asyncio.Future]) -> None:
         try:
@@ -113,17 +128,24 @@ class GatewayClient:
                     # `msg.get` below would raise and end the loop.
                     continue
 
-                # Route to pending request or event handler
+                # Route on the envelope type (#14): events to the handler,
+                # responses to the request waiting for them. A response is
+                # matched by id alone, so replies from a gateway older than
+                # 0.2.0, which carry no _type, still resolve.
+                if msg.get("_type") == "event":
+                    if self._event_handler is not None:
+                        try:
+                            self._event_handler(msg)
+                        except Exception as exc:
+                            logger.debug("[GatewayClient] event handler error: %s", exc)
+                    continue
                 req_id = msg.get("id")
-                if req_id and req_id in pending:
+                if isinstance(req_id, str) and req_id in pending:
                     future = pending.pop(req_id)
                     if not future.done():
                         future.set_result(msg)
-                elif self._event_handler is not None:
-                    try:
-                        self._event_handler(msg)
-                    except Exception:
-                        pass
+                else:
+                    logger.debug("[GatewayClient] unmatched message dropped: %.200s", raw)
         except Exception as exc:
             logger.debug("[GatewayClient] receive loop ended: %s", exc)
         finally:

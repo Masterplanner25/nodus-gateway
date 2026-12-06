@@ -27,7 +27,7 @@ def test_an_event_for_a_run_reaches_its_subscribers_and_the_global_ones_once_eac
     b.subscribe(other_seen.append, run_id="run-2")
     assert b.broadcast("evt", "run-1", {"n": 1}) == 2
     assert (len(run_seen), len(global_seen), len(other_seen)) == (1, 1, 0)
-    assert json.loads(run_seen[0])["run_id"] == "run-1"
+    assert json.loads(run_seen[0])["correlation_id"] == "run-1"
 
 
 def test_a_run_subscriber_does_not_receive_events_with_no_run():

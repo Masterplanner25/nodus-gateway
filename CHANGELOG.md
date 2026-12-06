@@ -7,7 +7,51 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Every message the gateway sends is a nodus-protocol envelope (#14).** This is a
+  wire change for clients that read the JSON.
+  - **Replies** are `encode(ResponseEnvelope(...))`. They gain `_type`,
+    `error_code`, `trace_id` (echoed from the request) and `duration_ms` (`null`).
+    `_cached` stays, as an extra key that `decode` drops.
+  - **Error codes:** `parse_error`, `invalid_request`, `method_not_found`,
+    `handler_error`, `invalid_params`, `unsupported`.
+  - **Events** are `encode(EventEnvelope(...))`, for both `EventBroadcaster`
+    subscribers and WebSocket clients. **Breaking for broadcaster subscribers:**
+    the run id is now `correlation_id`, not `run_id`, and the JSON gains `_type`,
+    `source` and `trace_id`.
+- **`GatewayClient.send()` sends `encode(RequestEnvelope(...))`** at nodus-protocol's
+  `PROTOCOL_VERSION`, instead of a hand-built object with `"1.0"`. It still returns
+  a dict, and replies without `_type` (0.1.x servers) still resolve. The event
+  handler now receives only `_type: "event"` messages; other unmatched messages are
+  dropped.
+- **A subscriber registered both for a run and globally is called once per event**,
+  not once per registration.
+- **Requires `nodus-protocol>=0.2.1`**, up from `>=0.1.0`.
+
+### Added
+
+- **Events reach WebSocket clients (#11).** Two built-in methods, `events.subscribe`
+  and `events.unsubscribe`, take `{"run_id": ...}` or `{}` for every event.
+  `GatewayClient.subscribe(run_id=None)` / `unsubscribe(run_id=None)` send them.
+  - **Delivery:** a connection receives only what it subscribed to, each event
+    once. Its subscriptions end when it disconnects. `broadcast()` may be called
+    from any thread. Each connection queues up to 1000 events and drops new ones
+    past that.
+  - **Reserved names:** `register_handler` refuses the two method names.
+
 ### Fixed
+
+- **#14: parse errors were answered with `"id": "unknown"`** even when the
+  request's `id` was readable, for example a refused `protocol_version`. The client
+  could not match the error to its request and waited out its timeout. The reply now
+  carries the request's `id` whenever one can be read.
+- **A response or event envelope sent to the server dropped the connection** with
+  no reply. The server read `request.method` from a non-request and raised. It now
+  replies `invalid_request`.
+- **A handler result that isn't JSON-serialisable dropped the connection** with no
+  reply. Encoding failed outside the handler's error handling. It's now a
+  `handler_error` reply, and it isn't cached.
 
 - **#9: failures were stored in the idempotency cache.** An unknown method or a
   handler that raised was cached for `cache_ttl` seconds. A retry with the same
