@@ -49,6 +49,19 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A response or event envelope sent to the server dropped the connection** with
   no reply. The server read `request.method` from a non-request and raised. It now
   replies `invalid_request`.
+- **#18: `GatewayServer.stop()` never returned while a handler was running.**
+  websockets' `wait_closed()` waits for every connection handler, and nothing
+  cancelled a running gateway handler. `stop(timeout=5.0)` now works in three
+  steps:
+  - running requests get `timeout` seconds to finish and send their replies;
+  - requests arriving meanwhile get `error_code` `unavailable`;
+  - requests still running after that are cancelled, then the connections are
+    closed.
+
+  `timeout=None` keeps the old wait-for-everything behaviour. Each request now runs
+  as a task the server tracks. A request waiting on another with the same
+  idempotency key (#10) no longer takes over the run when both are cancelled
+  together, so `stop()` doesn't start a handler a second time.
 - **A handler result that isn't JSON-serialisable dropped the connection** with no
   reply. Encoding failed outside the handler's error handling. It's now a
   `handler_error` reply, and it isn't cached.

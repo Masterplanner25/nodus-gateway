@@ -97,12 +97,35 @@ them (#14). On a failure, `error` is the message and `error_code` says which kin
 | `handler_error` | The handler raised, or returned something that isn't JSON-serialisable |
 | `invalid_params` | `events.subscribe` / `events.unsubscribe` got a bad `run_id` |
 | `unsupported` | `events.subscribe` / `events.unsubscribe` outside a WebSocket connection |
+| `unavailable` | The server is stopping |
 
 The reply carries the request's `id` whenever the message has a readable string
 `id`, even if it failed to parse. Only a message with no usable `id` is answered
 with `"id": "unknown"`. Through 0.1.2, every parse error said `"unknown"`, so the
 client's pending `send()` never saw it. One connection's requests are handled one
 at a time, in order.
+
+### Stopping
+
+`await server.stop(timeout=5.0)` shuts the server down in three steps:
+
+1. **Grace period.** Requests already running get `timeout` seconds to finish
+   and send their replies. A request that arrives meanwhile is answered
+   `unavailable`.
+2. **Cancel.** Requests still running after that are cancelled: their handler gets
+   `CancelledError`, so put cleanup in `finally`.
+3. **Close.** Connections are closed with code 1001, and a client's pending
+   `send()` raises `ConnectionError`.
+
+`timeout=None` waits for running handlers however long they take, and
+`timeout=0` cancels them at once. A handler that catches `CancelledError` and
+keeps going still holds `stop()` up. Through 0.1.2, `stop()` didn't return until
+every running handler finished on its own, which for a stuck handler was never
+(#18).
+
+To stop the server from inside a handler, schedule it with
+`asyncio.create_task(ctx["server"].stop())`. Don't `await` it: closing the
+handler's own connection waits for the handler.
 
 ### Idempotency
 
