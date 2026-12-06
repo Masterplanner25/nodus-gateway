@@ -7,6 +7,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [0.2.0] — 2026-12-06
+
 ### Changed
 
 - **Every message the gateway sends is a nodus-protocol envelope (#14).** This is a
@@ -170,6 +174,7 @@ Initial release.
   `websockets>=12.0` for the transport layer. (The server imported
   `nodus-protocol` without declaring it; fixed in 0.1.2.)
 
+[0.2.0]: https://github.com/Masterplanner25/nodus-gateway/releases/tag/v0.2.0
 [0.1.2]: https://github.com/Masterplanner25/nodus-gateway/releases/tag/v0.1.2
 [0.1.1]: https://pypi.org/project/nodus-gateway/0.1.1/
 [0.1.0]: https://pypi.org/project/nodus-gateway/0.1.0/
