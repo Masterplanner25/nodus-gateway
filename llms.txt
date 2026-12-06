@@ -8,7 +8,7 @@
 
 ## Status
 
-v0.2.0 — published on PyPI (https://pypi.org/project/nodus-gateway/). All GitHub repos aligned at github.com/Masterplanner25.
+v0.2.1 — published on PyPI (https://pypi.org/project/nodus-gateway/). All GitHub repos aligned at github.com/Masterplanner25.
 
 ## Install
 

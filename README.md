@@ -8,7 +8,7 @@ Provides handler dispatch, idempotency caching, event broadcasting, and an
 async client. One required dependency, `nodus-protocol` (the envelope format
 every request is parsed with); the WebSocket transport is optional.
 
-> **Status:** v0.2.0 — published on [PyPI](https://pypi.org/project/nodus-gateway/).
+> **Status:** v0.2.1 — published on [PyPI](https://pypi.org/project/nodus-gateway/).
 
 ---
 
