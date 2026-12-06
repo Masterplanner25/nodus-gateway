@@ -332,6 +332,26 @@ client.subscribe_events(lambda message: print(message))
 
 ---
 
+## Upgrading from 0.1.x
+
+0.2.0 changed what the gateway sends and how a few calls behave. Check these:
+
+| If your code… | In 0.2.0 | Change it to |
+|---|---|---|
+| reads `event["run_id"]` in an `EventBroadcaster` subscriber or client event handler | Events are `EventEnvelope`s; the run id is `correlation_id` | `event["correlation_id"]` |
+| relies on `subscribe_events` getting every message that isn't a reply | It gets only `_type: "event"` messages, and only after `await client.subscribe(...)` | Call `subscribe(run_id)` or `subscribe()`; send other data as events |
+| expects replies to be exactly `{"id", "ok", "result"/"error"}` | Replies are `ResponseEnvelope`s with `_type`, `error_code`, `trace_id`, `duration_ms` too | Ignore unknown keys, or read the reply with `nodus_protocol.decode`; branch on `error_code`, not the `error` text |
+| relies on a failure being replayed for a retried `idempotency_key` | Only successes are cached; a retry runs the handler again | Nothing, unless you depended on the replay |
+| calls `await server.stop()` while handlers may still be running | Running requests get 5 s, then are cancelled | `stop(timeout=None)` to wait as before, or handle `CancelledError` in handlers |
+| registers a handler named `events.subscribe` or `events.unsubscribe` | `register_handler` raises `ValueError`; the server answers them itself | Rename the method |
+| pins `nodus-protocol<0.2.1` | 0.2.0 requires `nodus-protocol>=0.2.1` | Allow `>=0.2.1` |
+
+`GatewayClient` 0.2.0 still reads replies from a 0.1.x server, because those
+still match by `id`. A 0.1.x client talking to a 0.2.0 server gets the extra
+reply keys, but it receives no events unless it sends `events.subscribe` itself.
+
+---
+
 ## Design
 
 - **One required dependency, `nodus-protocol`.** It defines every message the

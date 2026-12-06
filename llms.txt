@@ -1,6 +1,6 @@
 # nodus-gateway
 
-> GatewayServer (WebSocket + handler dispatch + idempotency cache), GatewayClient, HandlerRegistry, EventBroadcaster.
+> GatewayServer (WebSocket + handler dispatch + idempotency cache, graceful stop), GatewayClient (send, subscribe to events), HandlerRegistry, EventBroadcaster. Every reply and event is a nodus-protocol envelope (ResponseEnvelope with error_code, EventEnvelope with the run id as correlation_id).
 > Part of the [Masterplan Infinite Weave](https://www.the-master-plan.com/) ecosystem.
 > Created by Shawn Knight.
 

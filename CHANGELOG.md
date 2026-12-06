@@ -7,6 +7,16 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`py.typed`.** The package already had type hints, but without this marker mypy
+  and other type checkers ignored them in an installed copy.
+- **PyPI metadata.** Adds classifiers (Python 3.11–3.13, `Framework :: AsyncIO`,
+  `Typing :: Typed`), keywords, and Changelog and Issues links. `license` is now the
+  SPDX expression `"MIT"` rather than the deprecated `{ text = ... }` table.
+- **README: "Upgrading from 0.1.x".** Lists each 0.2.0 change that existing code
+  may need to adapt to, and what to change.
+
 ---
 
 ## [0.2.0] — 2026-12-06
