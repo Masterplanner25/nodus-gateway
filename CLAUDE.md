@@ -5,7 +5,7 @@
 A WebSocket coordination hub: `GatewayServer` (handler dispatch plus an idempotency
 cache, `server.py`), `GatewayClient` (`client.py`), `HandlerRegistry` (`handlers.py`),
 `JobResultCache` (`cache.py`) and `EventBroadcaster` (`broadcast.py`). Published to
-**PyPI** as `nodus-gateway` (0.1.0 and 0.1.1). The WebSocket transport is the optional
+**PyPI** as `nodus-gateway` (0.1.0, 0.1.1 and 0.1.2). The WebSocket transport is the optional
 `[websockets]` extra, `websockets>=14.0,<17`.
 
 It is a standalone package in the Nodus ecosystem (Tier 3 in the language repo's
@@ -19,8 +19,7 @@ It is a standalone package in the Nodus ecosystem (Tier 3 in the language repo's
   imported inside the parser's `try`, so without it every request was answered
   `"Parse error: No module named 'nodus_protocol'"` and nothing said a package was
   missing (#5). Keep it a module-level import: a failure inside the request path is
-  reported to the client as the client's fault. `C:\dev
-odus-protocol` is that repo.
+  reported to the client as the client's fault. `C:\dev\nodus-protocol` is that repo.
 - `C:\dev\claw` (repo `infinityclaw`) lists it as a dependency but does not import it.
 
 ## Running and testing
@@ -54,8 +53,9 @@ regression you caused.
   `server.py` uses a `try`/`except ImportError` guard (`_WS_AVAILABLE`) and `client.py`
   imports inside `connect()` (`CONTRIBUTING.md`). Install hints name the extra,
   `nodus-gateway[websockets]`.
-- **The code is the API; the README and the 0.1.0 CHANGELOG entry are not.** Checked
-  2026-12-05, most README examples fail against the code. The real API:
+- **The code is the API.** Until 2026-12-05 most README examples and the 0.1.0
+  CHANGELOG entry described an API that never shipped; both were rewritten against the
+  code that day, with every README block run. The real API:
   `GatewayServer(host=, port=, handler_registry=, cache_ttl=, broadcaster=)`, all
   keyword-only, with `register_handler(method, fn)`; handlers are
   `async def h(params, ctx)`; `HandlerRegistry.register(method)` is decorator-only,
@@ -63,30 +63,29 @@ regression you caused.
   `unregister`; `JobResultCache.get()` returns a `CacheEntry`, not the result;
   `EventBroadcaster.subscribe(fn, run_id=None)` returns nothing and
   `broadcast(event_type, run_id, payload)` takes three arguments;
-  `GatewayClient.subscribe_events()`, not `subscribe()`. The README status line also
-  still says v0.1.0.
+  `GatewayClient.subscribe_events()`, not `subscribe()`. Run any README block you
+  change.
 - Async tests use `asyncio.run()` or `pytest-asyncio`, never
   `asyncio.get_event_loop()` (`CONTRIBUTING.md`). Shared state is guarded with
   `threading.Lock`.
-- `llms.txt` still says "v0.1.0 — prepared, not yet published". 0.1.0 and 0.1.1 are
-  published.
 
 ## Version
 
 One place: `pyproject.toml` (`version =`). There is no `__version__` and no test that pins
-it. The README's status line names a version too, and it went stale at 0.1.1.
+it. The README's status line names a version too (it went stale at 0.1.1); update it at each release.
 
 ## Release
 
-1. `CHANGELOG.md` `[Unreleased]` → `[X.Y.Z] - date`; bump `pyproject.toml`. The
-   CHANGELOG has no link line for `[0.1.1]`; add the new version's.
+1. `CHANGELOG.md` `[Unreleased]` → `[X.Y.Z] - date`; bump `pyproject.toml`, and add
+   the new version's link line at the bottom of the CHANGELOG.
 2. Run the suite. PR to `main` and merge it (`main` requires a PR).
 3. Clear `dist/` (it holds the 0.1.1 build), then from a clean tree:
    `python -m build` → `python -m twine check dist/*`.
 4. `python -m twine upload dist/nodus_gateway-X.Y.Z*` (account-scoped token in
    `~/.pypirc`). **Never write a token into any file in any repo.**
 5. Tag `vX.Y.Z` and create the GitHub release **only after** the upload succeeds. No tag
-   or GitHub release exists for 0.1.0 or 0.1.1, although the CHANGELOG links to one.
+   or GitHub release exists for 0.1.0 or 0.1.1 (their CHANGELOG links point at PyPI);
+   v0.1.2 has both.
 6. `pip install nodus-gateway==X.Y.Z` in a fresh venv to confirm. PyPI's JSON API and
    simple index lag for minutes after an upload; that is not a failed upload.
 
