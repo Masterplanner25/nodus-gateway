@@ -5,7 +5,7 @@
 A WebSocket coordination hub: `GatewayServer` (handler dispatch plus an idempotency
 cache, `server.py`), `GatewayClient` (`client.py`), `HandlerRegistry` (`handlers.py`),
 `JobResultCache` (`cache.py`) and `EventBroadcaster` (`broadcast.py`). Published to
-**PyPI** as `nodus-gateway` (0.1.0, 0.1.1, 0.1.2 and 0.2.0, which made every message a nodus-protocol envelope and added event subscriptions). The WebSocket transport is the optional
+**PyPI** as `nodus-gateway` (0.1.0, 0.1.1, 0.1.2, 0.2.0, which made every message a nodus-protocol envelope and added event subscriptions, and 0.2.1 the same day, which shipped `py.typed` and PyPI metadata). The WebSocket transport is the optional
 `[websockets]` extra, `websockets>=14.0,<17`.
 
 It is a standalone package in the Nodus ecosystem (Tier 3 in the language repo's
