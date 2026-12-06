@@ -5,7 +5,7 @@
 A WebSocket coordination hub: `GatewayServer` (handler dispatch plus an idempotency
 cache, `server.py`), `GatewayClient` (`client.py`), `HandlerRegistry` (`handlers.py`),
 `JobResultCache` (`cache.py`) and `EventBroadcaster` (`broadcast.py`). Published to
-**PyPI** as `nodus-gateway` (0.1.0, 0.1.1 and 0.1.2). The WebSocket transport is the optional
+**PyPI** as `nodus-gateway` (0.1.0, 0.1.1, 0.1.2 and 0.2.0, which made every message a nodus-protocol envelope and added event subscriptions). The WebSocket transport is the optional
 `[websockets]` extra, `websockets>=14.0,<17`.
 
 It is a standalone package in the Nodus ecosystem (Tier 3 in the language repo's
@@ -111,7 +111,7 @@ it. The README's status line names a version too (it went stale at 0.1.1); updat
 ## Repo mechanics
 
 - **Default branch is `main`**, and merging requires a PR. Branch, PR, the user merges.
-  `fix/websockets-asyncio-api` (local and on origin) is the merged 0.1.1 branch; do not
+  `fix/websockets-asyncio-api` (local only; origin has no copy) is the 0.1.1 branch, squash-merged as #3; do not
   branch from it.
 - Commit with the `Co-Authored-By: Claude <model you are running> <noreply@anthropic.com>`
   trailer.
