@@ -32,8 +32,17 @@ cd C:\dev\nodus-gateway
 Unlike its siblings, this package is **not installed** in the language repo's `.venv`;
 the tests import `nodus_gateway` from this checkout because pytest puts the repo root on
 `sys.path` (`tests/__init__.py`). They need `websockets` and `pytest-asyncio` (the `dev`
-extra) and `nodus-protocol` (a dependency), all of which that venv has. **There is no CI in this repo**
-(no `.github/workflows/`): a local run is the only check before merge.
+extra) and `nodus-protocol` (a dependency), all of which that venv has. The venv's
+nodus-protocol is the editable checkout at `C:\dev\nodus-protocol`, so a local run
+tests against nodus-protocol's `main`, while CI tests against the release on PyPI.
+
+**CI** (`.github/workflows/ci.yml`, since 2026-12-05) runs one job, `test`, on every push
+and PR. It installs the `dev` extra on Python 3.11 and runs pytest. It builds the wheel and
+sdist and runs `twine check`. Then it installs the wheel *without* the `[websockets]`
+extra and checks three things: that `nodus_gateway` imports, that `websockets` is
+absent, and that `GatewayServer.start()` raises an `ImportError` naming the extra.
+`test` is meant to be the required status check on `main`, with branches up to date. If
+the job is renamed, the protection rule has to change with it.
 
 `test_client_server_roundtrip` starts a real server on the **fixed port 19999**. If
 something else holds that port, it fails for that reason, not for yours.
