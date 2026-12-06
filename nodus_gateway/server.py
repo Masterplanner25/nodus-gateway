@@ -29,6 +29,9 @@ SUBSCRIBE_METHOD = "events.subscribe"
 UNSUBSCRIBE_METHOD = "events.unsubscribe"
 BUILTIN_METHODS = frozenset({SUBSCRIBE_METHOD, UNSUBSCRIBE_METHOD})
 
+# How long stop() lets running requests finish before cancelling them (#18).
+STOP_TIMEOUT = 5.0
+
 # Events queued for one slow connection before new ones are dropped.
 EVENT_QUEUE_SIZE = 1000
 
@@ -113,6 +116,10 @@ class GatewayServer:
         # as (ok, result-or-error-text, error_code). Touched only on the
         # server's event loop.
         self._in_flight: dict[str, asyncio.Future] = {}
+        # One task per request being handled and answered, so stop() can wait
+        # for them and then cancel the rest (#18).
+        self._requests: set[asyncio.Task] = set()
+        self._stopping = False
 
     def register_handler(self, method: str, fn) -> None:
         """Register an async handler for *method*.
@@ -138,8 +145,17 @@ class GatewayServer:
         stream = _EventStream(websocket, asyncio.get_running_loop())
         try:
             async for raw_message in websocket:
-                response = await self._handle_message(raw_message, stream)
-                await websocket.send(json.dumps(response))
+                # Still one request at a time per connection, in order. The task
+                # exists so stop() can cancel a handler that does not finish.
+                task = asyncio.create_task(self._serve(websocket, raw_message, stream))
+                self._requests.add(task)
+                task.add_done_callback(self._requests.discard)
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    if task.cancelled() and not asyncio.current_task().cancelling():
+                        break   # stop() cancelled the request; the connection is closing
+                    raise
         except Exception as exc:
             logger.debug("[GatewayServer] connection error: %s", exc)
         finally:
@@ -147,6 +163,10 @@ class GatewayServer:
                 self._broadcaster.unsubscribe(stream.subscriber, run_id=run_id)
             stream.close()
             self._clients.discard(websocket)
+
+    async def _serve(self, websocket, raw: str, stream: _EventStream) -> None:
+        response = await self._handle_message(raw, stream)
+        await websocket.send(json.dumps(response))
 
     @staticmethod
     def _reply(
@@ -187,6 +207,11 @@ class GatewayServer:
     async def _handle_message(
         self, raw: str, stream: Optional[_EventStream] = None
     ) -> dict[str, Any]:
+        if self._stopping:
+            return self._reply(
+                self._readable_id(raw), ok=False,
+                error="Server is shutting down", error_code="unavailable",
+            )
         try:
             request = decode(raw)
         except Exception as exc:
@@ -226,9 +251,11 @@ class GatewayServer:
             try:
                 ok, value, error_code = await asyncio.shield(running)
             except asyncio.CancelledError:
-                if running.cancelled():
+                if running.cancelled() and not asyncio.current_task().cancelling():
                     # The run was abandoned, not this request: look again,
-                    # and run the handler here if nobody else has.
+                    # and run the handler here if nobody else has. If this
+                    # request is being cancelled too (stop() cancels every
+                    # request at once), it must not swallow that.
                     continue
                 raise
             if ok:
@@ -316,13 +343,44 @@ class GatewayServer:
         )
         logger.info("[GatewayServer] listening on ws://%s:%d", self._host, self._port)
 
-    async def stop(self) -> None:
-        """Shut down the WebSocket server gracefully."""
-        if self._server is not None:
+    async def stop(self, timeout: Optional[float] = STOP_TIMEOUT) -> None:
+        """Shut down the WebSocket server.
+
+        Requests already running get *timeout* seconds (default 5) to finish
+        and send their replies; ``None`` waits for them however long they
+        take. Requests arriving meanwhile are answered ``unavailable``. Then
+        the rest are cancelled (their handlers get ``CancelledError``), and the
+        connections are closed with code 1001.
+
+        Through 0.1.2 this waited for every running handler with no limit, so a
+        handler that never finished kept it from returning (#18). A handler
+        that catches ``CancelledError`` and carries on still holds it up.
+
+        Don't ``await`` this from inside a handler: closing that handler's
+        connection waits for the handler, which is waiting here. Schedule it
+        with ``asyncio.create_task`` instead.
+        """
+        if self._server is None:
+            return
+        self._stopping = True
+        try:
+            running = {t for t in self._requests if t is not asyncio.current_task()}
+            if running:
+                _, unfinished = await asyncio.wait(running, timeout=timeout)
+                if unfinished:
+                    logger.warning(
+                        "[GatewayServer] cancelling %d request(s) still running at stop()",
+                        len(unfinished),
+                    )
+                    for task in unfinished:
+                        task.cancel()
+                    await asyncio.wait(unfinished)
             self._server.close()
             await self._server.wait_closed()
+        finally:
             self._server = None
-            logger.info("[GatewayServer] stopped")
+            self._stopping = False
+        logger.info("[GatewayServer] stopped")
 
     @property
     def client_count(self) -> int:
